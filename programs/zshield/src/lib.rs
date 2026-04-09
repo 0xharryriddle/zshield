@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 
-declare_id!("ZSHIELD1111111111111111111111111111111111111");
+declare_id!("Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkgPjVwyb8i8N");
 
 /// ZShield Program
 /// 

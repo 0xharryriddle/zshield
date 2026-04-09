@@ -1,132 +1,211 @@
 # ZShield Architecture
 
-## Overview
+## Design Goal
 
-ZShield is a privacy-powered MEV protection system for Solana that uses ZK proofs to encrypt transaction intents before execution.
+ZShield should be built as a **private orderflow network for Solana**.
 
-## Problem
+The design goal is not to hide all transaction details forever. The design goal is to keep a user's trade intent out of the public path until execution, so common Solana searchers cannot sandwich or front-run it.
 
-Solana users lose $720M/year to MEV extraction:
-- Sandwich attacks: $370-500M extracted
-- Front-running: Large trades visible before execution
-- Sniping: Pump.fun launches get bots first
+## Scope Of v1
 
-Solana has NO encrypted mempool (unlike Aptos).
+ZShield v1 protects against:
+- public RPC observers
+- common searchers watching public transaction flow
+- latency arbitrage from visible pre-trade intent
 
-## Solution
+ZShield v1 does **not** fully protect against:
+- malicious relay operators
+- colluding leaders or block engines
+- post-trade on-chain transparency
+- wallet-level identity linkage
 
-ZShield uses a **ZK Commit-Reveal** approach:
+This trust model has to be stated plainly in product, docs, and marketing.
 
-1. **Commit**: User generates ZK proof that swap is valid (without revealing details)
-2. **Reveal**: Encrypted transaction routed directly to leader via private relay
-3. **Execute**: Leader processes before bots can react
+## Recommended Production Architecture
 
-## Components
-
-### 1. ZK Circuit (`circuits/`)
-
-Circom circuit that proves swap validity:
-- Balance >= amountIn (sufficient funds)
-- minAmountOut within slippage limits
-- Commitment hash is valid
-
-WITHOUT revealing:
-- Trading pair
-- Exact amount
-- Direction (buy/sell)
-
-Uses Groth16 for fast verification on Solana.
-
-### 2. Solana Program (`programs/zshield/`)
-
-Anchor program that:
-- Stores commitment hashes on-chain
-- Verifies ZK proofs using alt_bn128 syscalls
-- Tracks commitment lifecycle (create -> reveal -> execute)
-
-### 3. Private Relay (`relay/`)
-
-Rust service that:
-- Tracks Solana leader schedule
-- Routes encrypted transactions directly to current leader
-- Bypasses public RPCs to prevent interception
-
-### 4. TypeScript SDK (`sdk/`)
-
-Developer library that:
-- Generates ZK proofs client-side
-- Manages commitment lifecycle
-- Integrates with Jupiter for swap routing
-
-### 5. Frontend (`frontend/`)
-
-Next.js demo that:
-- Connects Solana wallet
-- Provides private swap interface
-- Shows MEV protection metrics
-
-## Data Flow
-
-```
-User Wallet
-    |
-    v
-SDK: Generate ZK Proof
-    |
-    v
-SDK: Submit Commitment (on-chain)
-    |
-    v
-SDK: Encrypt Transaction
-    |
-    v
-Relay: Route to Leader
-    |
-    v
-Solana Leader: Execute
-    |
-    v
-User: Receives fair price
+```text
++--------------------------------------------------------------+
+|                         ZShield Client                       |
+|  quote binding | signed intent | local encryption | metrics  |
++---------------------------+----------------------------------+
+                            |
+                            v
++--------------------------------------------------------------+
+|                    Relay Control Plane                        |
+| auth | rate limits | policy | routing | telemetry | failover |
++---------------------------+----------------------------------+
+                            |
+        +-------------------+-------------------+
+        |                   |                   |
+        v                   v                   v
++---------------+   +---------------+   +---------------+
+| Relay Node US |   | Relay Node EU |   | Relay Node AP |
+| simulate tx   |   | simulate tx   |   | simulate tx   |
+| encrypt store |   | encrypt store |   | encrypt store |
+| route to lane |   | route to lane |   | route to lane |
++-------+-------+   +-------+-------+   +-------+-------+
+        |                   |                   |
+        +---------+---------+---------+---------+
+                  |                   |
+                  v                   v
+        +-----------------+   +-------------------+
+        | Jito / BE Lane  |   | Validator Private |
+        | bundle adapter  |   | submission lane   |
+        +-----------------+   +-------------------+
+                  |                   |
+                  +---------+---------+
+                            |
+                            v
+                    +---------------+
+                    | Solana Leader |
+                    +---------------+
+                            |
+                            v
+                    +---------------+
+                    | Post-Trade    |
+                    | settlement    |
+                    | + telemetry   |
+                    +---------------+
 ```
 
-## Security Model
+## Optional Protocol Layer
 
-### Trust Assumptions
-- ZK Proof System: Groth16 (battle-tested since 2016)
-- Solana Program: Audited Anchor program
-- Relay Network: Distributed, redundant (3+ nodes)
-- Leader Honesty: Solana's consensus ensures valid execution
+Once the relay path is real, add a commitment registry on-chain.
 
-### Attack Vectors
-| Attack | Mitigation |
-|--------|-----------|
-| Relay censorship | Multiple relays, fallback to public RPC |
-| Leader collusion | ZK proof prevents invalid transactions |
-| Proof forgery | Groth16 soundness guarantee |
-| Timing attacks | Commitment hash prevents front-running |
+The registry should only exist if it enforces one or more of:
+- replay protection
+- single-use nullifiers
+- expiry windows
+- fee settlement
+- later proof verification
+- relay accountability or bond settlement
 
-## Performance
+If those are absent, the registry should stay out of the hot path.
 
-### E2E Latency
-- ZK proof generation: 1-3s
-- Commitment submission: 0.4s
-- Relay routing: 10-50ms
-- Leader execution: 0.4s
-- **Total: 2-5 seconds**
+## Order Intent Model
 
-### Throughput
-- Theoretical: 1000+ swaps/second
-- Practical: Limited by Solana block space
+A launch-grade order intent should bind:
+- `user_pubkey`
+- `input_mint`
+- `output_mint`
+- `max_input_amount`
+- `min_output_amount`
+- `expiry_slot`
+- `route_hash`
+- `nonce`
+- optional `relay_policy`
 
-## Revenue Model
+This can be represented as:
 
-- Fee: 0.05% of protected trade value
-- User savings: 0.1-0.5% (vs unprotected trades)
-- **Net benefit: 0.05-0.45% per trade**
+```text
+intent_hash = H(
+  user_pubkey,
+  input_mint,
+  output_mint,
+  max_input_amount,
+  min_output_amount,
+  expiry_slot,
+  route_hash,
+  nonce
+)
+```
 
-## Future Improvements
+That hash is what should be signed, committed, and tracked.
 
-1. **Threshold Encryption**: Use distributed key generation for stronger privacy
-2. **Jupiter Integration**: Native integration with Jupiter Ultra API
-3. **Pump.fun Protection**: Specialized circuit for launch sniping prevention
-4. **Cross-Chain**: Extend privacy to other chains via NEAR Intents
+## Why This Is Better Than The Current Circuit
+
+The current repo tries to prove balance and slippage in a standalone circuit. That is not the right launch boundary.
+
+Better split:
+- cryptography binds intent integrity and optional hidden route commitment
+- transaction simulation checks balance, account existence, and execution feasibility
+- on-chain settlement enforces actual token movement
+
+That split makes failures easier to reason about and reduces false confidence.
+
+## Lifecycle
+
+### 1. Quote
+- client fetches quote from Jupiter or supported adapter
+- client stores `route_hash` and expiry
+
+### 2. Intent Creation
+- client generates nonce
+- client signs `intent_hash`
+- client encrypts intent payload to relay infrastructure
+
+### 3. Admission Control
+- relay authenticates request
+- relay simulates transaction path
+- relay rejects malformed or stale intents early
+
+### 4. Routing
+- control plane chooses the best relay and submission lane
+- relay schedules submission close to target slot window
+
+### 5. Execution
+- relay submits through Jito or validator-private path
+- if execution fails, system records explicit failure reason
+
+### 6. Settlement
+- execution receipt is linked back to the intent
+- client receives final status and estimated MEV savings
+
+### 7. Telemetry
+- store fill rate, latency, landed slot delta, revert rate, and estimated price improvement versus public baseline
+
+## Trust Model
+
+### Trusted For v1
+- relay operator availability and policy correctness
+- block-engine or validator lane integrity
+- client-side key handling
+
+### Untrusted / Adversarial
+- public RPC nodes
+- searchers and sandwich bots
+- copy traders
+- opportunistic mempool listeners on public edges
+
+## Security Requirements Before Mainnet
+
+- authenticated relay ingress
+- encryption with key rotation
+- replay protection
+- explicit expiry windows
+- rate limiting and abuse controls
+- kill switch for routing failures
+- full request and landing telemetry
+- documented incident response path
+- third-party review of any on-chain registry or proof verifier
+
+## Recommended Rollout
+
+### Alpha
+- one managed relay cluster
+- Jupiter only
+- invite-only users
+- no "full privacy" claims
+
+### Beta
+- 3 regions
+- Jito adapter plus native TPU and one validator-private path, preferably direct validator RPC before any custom bridge
+- public dashboard for fill quality and uptime
+- fee switch off or minimal
+
+### Production
+- audit complete
+- multi-lane execution
+- SLOs and on-call
+- replay protection and commitment lifecycle fully enforced
+- measurable MEV savings from real production traffic
+
+## Deferred Work
+
+These can matter later, but they should not block the first useful launch:
+- threshold encryption
+- TEE attestation
+- Zcash-linked provenance proofs
+- institutional compliance mode
+- Pump.fun specialized flow
+- cross-chain shielding or unshielding

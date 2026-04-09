@@ -4,9 +4,8 @@ import {
   Transaction,
   TransactionInstruction,
   SystemProgram,
-  SYSVAR_CLOCK_PUBKEY,
 } from '@solana/web3.js';
-import type { Commitment } from './types';
+import type { Commitment, CommitmentSubmissionResult, ExecutionSigner } from './types';
 
 /**
  * Commitment Manager
@@ -112,6 +111,40 @@ export class CommitmentManager {
     // In production, query all commitment accounts for user
     // For MVP, return empty array
     return [];
+  }
+
+  /**
+   * Submit a commitment transaction when the signer exposes a legacy transaction hook.
+   */
+  async submit(
+    commitmentHash: string,
+    maxSlippageBps: number,
+    signer: ExecutionSigner
+  ): Promise<CommitmentSubmissionResult> {
+    const transaction = await this.createCommitment(
+      signer.publicKey,
+      commitmentHash,
+      maxSlippageBps
+    );
+
+    let signature: string;
+    if (signer.sendLegacyTransaction) {
+      signature = await signer.sendLegacyTransaction(transaction, this.connection);
+    } else if (signer.signLegacyTransaction) {
+      const signed = await signer.signLegacyTransaction(transaction);
+      signature = await this.connection.sendRawTransaction(signed.serialize());
+    } else {
+      throw new Error(
+        'execution signer does not support legacy transaction commitment submission'
+      );
+    }
+
+    const slot = await this.connection.getSlot('confirmed');
+    return {
+      signature,
+      slot,
+      commitment: commitmentHash,
+    };
   }
 
   /**

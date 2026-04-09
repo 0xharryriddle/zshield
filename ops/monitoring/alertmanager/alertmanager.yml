@@ -1,0 +1,27 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: zshield-default
+  group_by:
+    - alertname
+    - severity
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 2h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: zshield-critical
+
+receivers:
+  - name: zshield-default
+    webhook_configs:
+      - url: http://host.docker.internal:18080/alerts
+        send_resolved: true
+
+  - name: zshield-critical
+    webhook_configs:
+      - url: http://host.docker.internal:18080/alerts/critical
+        send_resolved: true
+

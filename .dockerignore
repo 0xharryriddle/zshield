@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+**/node_modules
+frontend/.next
+sdk/dist
+relay/target
+.env
+.env.local
+ops/deploy/secrets/*
+!ops/deploy/secrets/.gitkeep
+

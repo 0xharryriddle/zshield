@@ -1,0 +1,25 @@
+name: Weekly Load Test
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+
+jobs:
+  k6-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run relay load smoke
+        env:
+          ZSHIELD_RELAY_URL: http://127.0.0.1:8080
+        run: |
+          echo "No relay is booted in CI yet; this job currently validates k6 script syntax only."
+          k6 inspect ops/k6/relay-load.js
+

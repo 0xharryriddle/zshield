@@ -1,0 +1,54 @@
+groups:
+  - name: zshield.slo
+    rules:
+      - alert: ZShieldSubmissionRateP0
+        expr: |
+          (
+            rate(zshield_submit_accepted_total[5m]) /
+            clamp_min(rate(zshield_submit_attempts_total[5m]), 1)
+          ) < 0.90
+        for: 5m
+        labels:
+          severity: critical
+          team: zshield
+        annotations:
+          summary: "ZShield submission success rate below 90%"
+          description: "Protected submission success rate breached the P0 threshold for 5 minutes."
+          runbook_url: "https://github.com/0xharryriddle/zshield/blob/main/docs/RUNBOOKS.md"
+
+      - alert: ZShieldSubmissionRateP1
+        expr: |
+          (
+            rate(zshield_submit_accepted_total[15m]) /
+            clamp_min(rate(zshield_submit_attempts_total[15m]), 1)
+          ) < 0.95
+        for: 15m
+        labels:
+          severity: warning
+          team: zshield
+        annotations:
+          summary: "ZShield submission success rate below 95% (SLO breach)"
+          description: "Protected submission success rate is below the beta target for 15 minutes."
+          runbook_url: "https://github.com/0xharryriddle/zshield/blob/main/docs/RUNBOOKS.md"
+
+      - alert: ZShieldRelayDown
+        expr: up{job="zshield-relay"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: zshield
+        annotations:
+          summary: "ZShield relay is down"
+          description: "Prometheus cannot scrape the relay target."
+          runbook_url: "https://github.com/0xharryriddle/zshield/blob/main/docs/INCIDENT_RESPONSE.md"
+
+      - alert: ZShieldBundleFailureSpike
+        expr: increase(zshield_bundle_failed_total[10m]) > 3
+        for: 10m
+        labels:
+          severity: warning
+          team: zshield
+        annotations:
+          summary: "Jito bundle failure rate elevated"
+          description: "More than 3 bundle failures occurred over the last 10 minutes."
+          runbook_url: "https://github.com/0xharryriddle/zshield/blob/main/docs/RUNBOOKS.md"

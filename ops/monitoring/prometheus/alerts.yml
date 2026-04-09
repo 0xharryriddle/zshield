@@ -1,0 +1,56 @@
+groups:
+  - name: zshield-relay
+    rules:
+      - alert: ZShieldRelaySubmitFailureRateHigh
+        expr: increase(zshield_submit_failed_total[10m]) / clamp_min(increase(zshield_submit_attempts_total[10m]), 1) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ZShield relay submit failure rate is elevated
+          description: More than 10% of submit attempts failed over the last 10 minutes.
+
+      - alert: ZShieldRelayRateLimitSpike
+        expr: increase(zshield_submit_rate_limited_total[5m]) > 25
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: ZShield relay is rate limiting heavily
+          description: More than 25 requests were rate limited in the last 5 minutes.
+
+      - alert: ZShieldRelayReceiptBacklogHigh
+        expr: zshield_pending_receipt_count > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ZShield relay receipt backlog is growing
+          description: Pending receipts exceeded 50 and may indicate reconciliation lag or venue issues.
+
+      - alert: ZShieldRelayBundleFailures
+        expr: increase(zshield_bundle_failed_total[10m]) > 3
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: ZShield relay bundle failures are elevated
+          description: More than 3 bundle failures were recorded in the last 10 minutes.
+
+      - alert: ZShieldRelayReconcileStalled
+        expr: time() * 1000 - zshield_last_reconcile_at_ms > 120000
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: ZShield relay reconciliation loop appears stalled
+          description: The relay has not updated reconcile freshness for more than 2 minutes.
+
+      - alert: ZShieldRelayNoTraffic
+        expr: zshield_last_submit_at_ms > 0 and time() * 1000 - zshield_last_submit_at_ms > 900000
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: ZShield relay has seen no traffic recently
+          description: The relay has not accepted traffic for at least 15 minutes.

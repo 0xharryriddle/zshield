@@ -1,1 +1,9 @@
-node_modules/\ndist/\n.env\ntarget/\n*.key\n*.zkey
+node_modules/
+dist/
+.next/
+.env
+.env.local
+target/
+*.key
+*.zkey
+ops/deploy/generated/*.yml

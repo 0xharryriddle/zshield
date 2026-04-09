@@ -1,0 +1,34 @@
+{
+  "name": "zshield-workspace",
+  "private": true,
+  "packageManager": "bun@1.3.8",
+  "workspaces": [
+    "sdk",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "bun run --filter '@zshield/sdk' build && bun run --filter 'zshield-frontend' build",
+    "test": "bun run --filter '@zshield/sdk' test -- --runInBand",
+    "test:integration": "bun run --filter '@zshield/sdk' test:integration",
+    "test:adversarial": "bun test ./tests/adversarial/mev-simulation.ts",
+    "test:devnet": "bun test ./tests/devnet/intent-roundtrip.ts",
+    "dev:frontend": "bun run --filter 'zshield-frontend' dev",
+    "ops:monitoring:up": "docker compose -f ops/monitoring/docker-compose.yml up -d",
+    "ops:monitoring:down": "docker compose -f ops/monitoring/docker-compose.yml down",
+    "ops:monitoring:logs": "docker compose -f ops/monitoring/docker-compose.yml logs -f prometheus alertmanager grafana",
+    "ops:deploy:render-alertmanager": "bash ops/deploy/render-alertmanager-config.sh ops/deploy/.env.example ops/deploy/generated/alertmanager.yml",
+    "ops:deploy:config": "bun run ops:deploy:render-alertmanager && docker compose --env-file ops/deploy/.env.example -f ops/deploy/docker-compose.prod.yml config",
+    "ops:deploy:render-alertmanager:staging": "bash ops/deploy/render-alertmanager-config.sh ops/deploy/.env.staging.example ops/deploy/generated/alertmanager.yml",
+    "ops:deploy:render-alertmanager:production": "bash ops/deploy/render-alertmanager-config.sh ops/deploy/.env.production.example ops/deploy/generated/alertmanager.yml",
+    "ops:deploy:bootstrap:staging": "bash ops/deploy/bootstrap-env.sh staging ops/deploy/.env",
+    "ops:deploy:bootstrap:production": "bash ops/deploy/bootstrap-env.sh production ops/deploy/.env",
+    "ops:deploy:validate:staging": "bash ops/deploy/validate-env.sh staging ops/deploy/.env",
+    "ops:deploy:validate:production": "bash ops/deploy/validate-env.sh production ops/deploy/.env",
+    "ops:deploy:config:staging": "bun run ops:deploy:render-alertmanager:staging && docker compose --env-file ops/deploy/.env.staging.example -f ops/deploy/docker-compose.prod.yml -f ops/deploy/docker-compose.staging.yml config",
+    "ops:deploy:config:production": "bun run ops:deploy:render-alertmanager:production && docker compose --env-file ops/deploy/.env.production.example -f ops/deploy/docker-compose.prod.yml -f ops/deploy/docker-compose.production.yml config",
+    "ops:drill:jito": "bash ops/drills/fault-injection.sh jito",
+    "ops:drill:tpu": "bash ops/drills/fault-injection.sh tpu",
+    "ops:drill:backlog": "bash ops/drills/fault-injection.sh backlog",
+    "ops:load-test": "bash ops/drills/load-test.sh"
+  }
+}
