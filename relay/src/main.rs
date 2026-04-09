@@ -1,13 +1,13 @@
 mod execution;
+mod receipts;
 mod region;
 mod replay;
-mod receipts;
 
-use anyhow::Result;
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
+use anyhow::Result;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, HeaderValue, StatusCode},
@@ -15,19 +15,20 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use clap::Parser;
-use execution::{ExecutionMode, ExecutionReceipt, ExecutionRequest, ExecutionRouter, FailureReason};
-use log::{error, info, warn};
-use replay::{ReplayError, ReplayGuard};
-use region::get_region_label;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use clap::Parser;
+use execution::{
+    ExecutionMode, ExecutionReceipt, ExecutionRequest, ExecutionRouter, FailureReason,
+};
+use log::{error, info, warn};
 use receipts::{ReceiptRetention, ReceiptStore, ReceiptStoreStatus};
+use region::get_region_label;
+use replay::{ReplayError, ReplayGuard};
 use serde::{Deserialize, Serialize};
 use solana_client::rpc_client::RpcClient;
 use solana_sdk::{
     commitment_config::CommitmentConfig,
-    hash,
-    keccak,
+    hash, keccak,
     pubkey::Pubkey,
     signature::{read_keypair_file, Keypair, Signature, Signer},
 };
@@ -36,8 +37,7 @@ use std::{
     str::FromStr,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
-        RwLock as StdRwLock,
+        Arc, RwLock as StdRwLock,
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -75,7 +75,12 @@ struct Args {
     shared_secret: Option<String>,
 
     /// Execution mode used after relay admission
-    #[arg(long, env = "ZSHIELD_RELAY_EXECUTION_MODE", value_enum, default_value = "auto")]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_EXECUTION_MODE",
+        value_enum,
+        default_value = "auto"
+    )]
     execution_mode: ExecutionMode,
 
     /// Optional Jito block-engine transactions endpoint
@@ -111,19 +116,35 @@ struct Args {
     validator_rpc_auth_token: Option<String>,
 
     /// Interval for background receipt reconciliation
-    #[arg(long, env = "ZSHIELD_RELAY_RECEIPT_POLL_INTERVAL_MS", default_value_t = 2000)]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_RECEIPT_POLL_INTERVAL_MS",
+        default_value_t = 2000
+    )]
     receipt_poll_interval_ms: u64,
 
     /// Age after which a submitted receipt becomes eligible for fallback retry
-    #[arg(long, env = "ZSHIELD_RELAY_SUBMISSION_RETRY_AFTER_MS", default_value_t = 8000)]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_SUBMISSION_RETRY_AFTER_MS",
+        default_value_t = 8000
+    )]
     submission_retry_after_ms: u64,
 
     /// Maximum submission attempts including the initial attempt
-    #[arg(long, env = "ZSHIELD_RELAY_SUBMISSION_MAX_ATTEMPTS", default_value_t = 3)]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_SUBMISSION_MAX_ATTEMPTS",
+        default_value_t = 3
+    )]
     submission_max_attempts: u32,
 
     /// Interval for background receipt snapshot flushes
-    #[arg(long, env = "ZSHIELD_RELAY_RECEIPT_FLUSH_INTERVAL_MS", default_value_t = 1000)]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_RECEIPT_FLUSH_INTERVAL_MS",
+        default_value_t = 1000
+    )]
     receipt_flush_interval_ms: u64,
 
     /// Path to the on-disk receipt store snapshot
@@ -139,15 +160,27 @@ struct Args {
     receipt_max_count: usize,
 
     /// Maximum receipt age to retain on disk, in seconds
-    #[arg(long, env = "ZSHIELD_RELAY_RECEIPT_MAX_AGE_SECONDS", default_value_t = 604800)]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_RECEIPT_MAX_AGE_SECONDS",
+        default_value_t = 604800
+    )]
     receipt_max_age_seconds: u64,
 
     /// Fixed-window rate-limit size in milliseconds
-    #[arg(long, env = "ZSHIELD_RELAY_RATE_LIMIT_WINDOW_MS", default_value_t = 1000)]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_RATE_LIMIT_WINDOW_MS",
+        default_value_t = 1000
+    )]
     rate_limit_window_ms: u64,
 
     /// Maximum submit requests per rate-limit window and identity
-    #[arg(long, env = "ZSHIELD_RELAY_RATE_LIMIT_MAX_REQUESTS", default_value_t = 10)]
+    #[arg(
+        long,
+        env = "ZSHIELD_RELAY_RATE_LIMIT_MAX_REQUESTS",
+        default_value_t = 10
+    )]
     rate_limit_max_requests: u64,
 
     /// Region label surfaced in status and metrics for multi-region operations
@@ -287,7 +320,11 @@ impl RelayMetrics {
             .store(current_time_ms_u64(), Ordering::Relaxed);
     }
 
-    pub fn snapshot(&self, receipt_count: usize, pending_receipt_count: usize) -> RelayMetricsResponse {
+    pub fn snapshot(
+        &self,
+        receipt_count: usize,
+        pending_receipt_count: usize,
+    ) -> RelayMetricsResponse {
         RelayMetricsResponse {
             submit_attempts: self.submit_attempts.load(Ordering::Relaxed),
             submit_accepted: self.submit_accepted.load(Ordering::Relaxed),
@@ -339,14 +376,13 @@ impl RateLimiter {
     pub async fn allow(&self, key: &str) -> bool {
         let now = current_time_ms_u64();
         let mut buckets = self.buckets.write().await;
-        buckets.retain(|_, bucket| now.saturating_sub(bucket.window_started_at_ms) <= self.window_ms);
+        buckets
+            .retain(|_, bucket| now.saturating_sub(bucket.window_started_at_ms) <= self.window_ms);
 
-        let bucket = buckets
-            .entry(key.to_string())
-            .or_insert(RateLimitBucket {
-                window_started_at_ms: now,
-                count: 0,
-            });
+        let bucket = buckets.entry(key.to_string()).or_insert(RateLimitBucket {
+            window_started_at_ms: now,
+            count: 0,
+        });
 
         if now.saturating_sub(bucket.window_started_at_ms) > self.window_ms {
             bucket.window_started_at_ms = now;
@@ -584,10 +620,8 @@ pub struct AppState {
 async fn main() -> Result<()> {
     let args = Args::parse();
 
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or(&args.log_level),
-    )
-    .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(&args.log_level))
+        .init();
 
     info!("ZShield Private Relay starting");
     info!("RPC URL: {}", args.rpc_url);
@@ -725,7 +759,9 @@ async fn main() -> Result<()> {
                 &metrics,
                 submission_retry_after_ms,
                 submission_max_attempts,
-            ).await {
+            )
+            .await
+            {
                 error!("Failed to reconcile receipts: {}", err);
             }
             tokio::time::sleep(std::time::Duration::from_millis(receipt_poll_interval_ms)).await;
@@ -1086,19 +1122,22 @@ async fn submit_handler(
             None
         }
     };
-    let receipt = state.execution_router.execute(&ExecutionRequest {
-        request_id: request_id.clone(),
-        intent_hash: intent_hash.clone(),
-        venue: request.venue.clone().unwrap_or_else(|| "unknown".to_string()),
-        preferred_leader,
-        priority_fee: request.priority_fee,
-        encrypted: matches!(
-            request.encryption_scheme.as_deref(),
-            Some("aes-256-gcm-v1")
-        ),
-        execution_transaction: request.execution_transaction.clone(),
-        received_at_ms,
-    }).await;
+    let receipt = state
+        .execution_router
+        .execute(&ExecutionRequest {
+            request_id: request_id.clone(),
+            intent_hash: intent_hash.clone(),
+            venue: request
+                .venue
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
+            preferred_leader,
+            priority_fee: request.priority_fee,
+            encrypted: matches!(request.encryption_scheme.as_deref(), Some("aes-256-gcm-v1")),
+            execution_transaction: request.execution_transaction.clone(),
+            received_at_ms,
+        })
+        .await;
     if receipt.status == "submitted" {
         if let Some(execution_transaction) = request.execution_transaction.clone() {
             state
@@ -1107,10 +1146,7 @@ async fn submit_handler(
                 .await;
         }
     } else {
-        state
-            .receipts
-            .remove_retry_payload(&request_id)
-            .await;
+        state.receipts.remove_retry_payload(&request_id).await;
     }
     let success = receipt.status != "failed";
     let response_status = if success {
@@ -1129,7 +1165,10 @@ async fn submit_handler(
     state.receipts.insert(receipt.clone()).await;
     if matches!(receipt.status.as_str(), "failed" | "finalized") {
         if let Err(err) = state.receipts.flush_if_dirty().await {
-            error!("Failed to flush receipt store after terminal submit state: {}", err);
+            error!(
+                "Failed to flush receipt store after terminal submit state: {}",
+                err
+            );
         }
     }
 
@@ -1237,16 +1276,16 @@ async fn build_status_response(state: &AppState) -> Result<RelayStatusResponse> 
         uptime_seconds: state.relay.uptime_seconds(),
         submitted_count,
         auth_required: state.relay.config.auth_token.is_some(),
-        supported_venues: vec!["jupiter".to_string(), "treasury".to_string(), "agent".to_string()],
+        supported_venues: vec![
+            "jupiter".to_string(),
+            "treasury".to_string(),
+            "agent".to_string(),
+        ],
         execution_mode: state.execution_router.mode().to_string(),
         supported_execution_modes: ExecutionMode::supported_strings(),
         jito_configured: state.relay.config.jito_url.is_some(),
         tpu_configured: state.relay.config.tpu_websocket_url.is_some()
-            || state
-                .relay
-                .config
-                .rpc_url
-                .starts_with("http://")
+            || state.relay.config.rpc_url.starts_with("http://")
             || state.relay.config.rpc_url.starts_with("https://"),
         validator_rpc_configured: !state.relay.config.validator_rpc_urls.is_empty(),
         private_lane_configured: state.relay.config.private_lane_url.is_some(),
@@ -1303,7 +1342,9 @@ async fn reconcile_receipts(
                 continue;
             }
 
-            if let Some(execution_transaction) = receipts.get_retry_payload(&receipt.request_id).await {
+            if let Some(execution_transaction) =
+                receipts.get_retry_payload(&receipt.request_id).await
+            {
                 let retry_receipt = execution_router
                     .retry_submission(&receipt, &execution_transaction, updated_at_ms)
                     .await;
@@ -1312,7 +1353,10 @@ async fn reconcile_receipts(
                 let updated = receipts
                     .update(&receipt.request_id, |stored| {
                         stored.lane = retry_receipt.lane.clone();
-                        stored.leader = retry_receipt.leader.clone().or_else(|| stored.leader.clone());
+                        stored.leader = retry_receipt
+                            .leader
+                            .clone()
+                            .or_else(|| stored.leader.clone());
                         stored.executor = retry_receipt.executor.clone();
                         stored.execution_signature = retry_receipt
                             .execution_signature
@@ -1321,7 +1365,8 @@ async fn reconcile_receipts(
                         stored.bundle_id = retry_receipt.bundle_id.clone();
                         stored.bundle_status = retry_receipt.bundle_status.clone();
                         stored.priority_fee = retry_receipt.priority_fee.or(stored.priority_fee);
-                        stored.failure_reason = retry_receipt.failure_reason.or(stored.failure_reason);
+                        stored.failure_reason =
+                            retry_receipt.failure_reason.or(stored.failure_reason);
                         stored.submission_attempt_count = next_attempt;
                         stored.first_attempt_at_ms =
                             stored.first_attempt_at_ms.or(Some(stored.received_at_ms));
@@ -1397,7 +1442,8 @@ async fn reconcile_receipts(
         if let Some(bundle_id) = receipt.bundle_id.as_deref() {
             if let Some(bundle_status) = execution_router.get_bundle_status(bundle_id).await? {
                 let next_status = bundle_status.status.clone();
-                execution_signature = execution_signature.or(bundle_status.transaction_signature.clone());
+                execution_signature =
+                    execution_signature.or(bundle_status.transaction_signature.clone());
                 let previous_bundle_status = receipt.bundle_status.clone();
                 let previous_status = receipt.status.clone();
 
@@ -1484,9 +1530,18 @@ async fn reconcile_receipts(
             .map(|value| format!("{value:?}").to_lowercase())
             .unwrap_or_else(|| "processed".to_string());
         let (status_text, detail) = match confirmation_status.as_str() {
-            "finalized" => ("finalized", Some(format!("transaction finalized in slot {}", status.slot))),
-            "confirmed" => ("confirmed", Some(format!("transaction confirmed in slot {}", status.slot))),
-            _ => ("submitted", Some(format!("transaction processed in slot {}", status.slot))),
+            "finalized" => (
+                "finalized",
+                Some(format!("transaction finalized in slot {}", status.slot)),
+            ),
+            "confirmed" => (
+                "confirmed",
+                Some(format!("transaction confirmed in slot {}", status.slot)),
+            ),
+            _ => (
+                "submitted",
+                Some(format!("transaction processed in slot {}", status.slot)),
+            ),
         };
         let previous_status = receipt.status.clone();
         let updated = receipts
@@ -1541,7 +1596,10 @@ async fn authorize_request(
     }
 }
 
-fn authorize_admin_request(state: &AppState, headers: &HeaderMap) -> std::result::Result<(), String> {
+fn authorize_admin_request(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> std::result::Result<(), String> {
     let Some(expected) = state.relay.config.admin_token.as_ref() else {
         return Err("admin token is not configured".to_string());
     };
@@ -1585,7 +1643,14 @@ fn resolve_intent_hash(request: &RelaySubmitRequest) -> Option<String> {
         .intent_hash
         .clone()
         .or(request.commitment_hash.clone())
-        .or_else(|| request.encrypted_tx.as_ref().map(|payload| format!("0x{}", hex::encode(keccak::hash(payload.as_bytes()).to_bytes()))))
+        .or_else(|| {
+            request.encrypted_tx.as_ref().map(|payload| {
+                format!(
+                    "0x{}",
+                    hex::encode(keccak::hash(payload.as_bytes()).to_bytes())
+                )
+            })
+        })
 }
 
 fn extract_nonce(payload: &str) -> std::result::Result<String, String> {
@@ -2060,10 +2125,16 @@ mod tests {
         }))
         .expect("camelCase request");
 
-        assert_eq!(request.protocol_domain.as_deref(), Some("zshield.zcash.private-orderflow.v1"));
+        assert_eq!(
+            request.protocol_domain.as_deref(),
+            Some("zshield.zcash.private-orderflow.v1")
+        );
         assert_eq!(request.intent_hash.as_deref(), Some("0xintent"));
         assert_eq!(request.priority_fee, Some(2500));
-        assert_eq!(request.execution_transaction.as_deref(), Some("dHgtcGF5bG9hZA=="));
+        assert_eq!(
+            request.execution_transaction.as_deref(),
+            Some("dHgtcGF5bG9hZA==")
+        );
     }
 
     #[tokio::test]
@@ -2105,7 +2176,10 @@ mod tests {
     #[tokio::test]
     async fn reconcile_retries_stale_submissions_via_validator_rpc() {
         async fn handler(Json(payload): Json<Value>) -> Json<Value> {
-            assert_eq!(payload.get("method").and_then(Value::as_str), Some("sendTransaction"));
+            assert_eq!(
+                payload.get("method").and_then(Value::as_str),
+                Some("sendTransaction")
+            );
             Json(serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -2114,7 +2188,9 @@ mod tests {
         }
 
         let app = Router::new().route("/rpc", post(handler));
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind listener");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
         let addr = listener.local_addr().expect("listener addr");
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("serve test app");
@@ -2174,7 +2250,10 @@ mod tests {
         assert_eq!(receipt.status, "submitted");
         assert_eq!(receipt.lane, "validator-rpc");
         assert_eq!(receipt.executor, "validator-rpc-fanout");
-        assert_eq!(receipt.execution_signature.as_deref(), Some("retry-validator-sig"));
+        assert_eq!(
+            receipt.execution_signature.as_deref(),
+            Some("retry-validator-sig")
+        );
         assert_eq!(receipt.submission_attempt_count, 2);
         assert_eq!(receipt.bundle_id, None);
         assert_eq!(receipt.bundle_status, None);

@@ -6324,6 +6324,7 @@ dependencies = [
  "shellexpand",
  "solana-client",
  "solana-sdk",
+ "solana-zk-token-sdk",
  "thiserror 1.0.69",
  "tokio",
 ]
